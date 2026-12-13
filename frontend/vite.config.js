@@ -13,6 +13,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         mandato: resolve(__dirname, 'mandato/index.html'),
         garimpo: resolve(__dirname, 'garimpo/index.html'),
+        momentum: resolve(__dirname, 'momentum/index.html'),
       },
     },
   },
