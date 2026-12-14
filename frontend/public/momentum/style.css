@@ -154,6 +154,7 @@ input[type=date]{flex:0 0 auto;color-scheme:dark}
 .footer{color:var(--muted);font-size:12px;text-align:center;margin-top:64px;padding-top:24px;border-top:1px solid var(--hair)}
 .tools{display:flex;justify-content:center;gap:8px;margin-top:14px;flex-wrap:wrap}
 .tools .secondary{font-size:12px;padding:7px 14px}
+  .sync{margin-top:12px;color:var(--muted)}.sync::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:8px;vertical-align:1px}.sync.bad::before{background:var(--danger)}.sync:empty{display:none}
 #notice{margin-top:12px;min-height:16px;color:var(--green)}
 
 /* entrada escalonada (só na troca de aba) */

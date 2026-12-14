@@ -4,11 +4,12 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Rooms } from './rooms.mjs';
 import { GarimpoRooms } from './garimpoRooms.mjs';
+import { createMomentum } from './momentum.mjs';
 
 const DIST = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
 const WS_PATH = '/mandato/ws';
@@ -42,6 +43,7 @@ async function fileFor(pathname) {
 
 async function serve(req, res) {
   const url = new URL(req.url, 'http://x');
+  if (url.pathname.startsWith('/momentum/api/') && await momentum(req, res, url.pathname)) return;
   if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
   if (url.pathname === '/mandato') { res.writeHead(301, { location: `/mandato/${url.search}` }); res.end(); return; }
@@ -71,6 +73,7 @@ async function serve(req, res) {
 
 // Salas salvas em arquivo (MANDATO_DATA_FILE). Em produção, aponte para um volume persistente para sobreviver a deploys.
 const DATA_FILE = process.env.MANDATO_DATA_FILE || resolve(fileURLToPath(new URL('../data/rooms.json', import.meta.url)));
+const momentum = createMomentum(process.env.MOMENTUM_DATA_DIR || dirname(DATA_FILE));
 const GARIMPO_FILE = process.env.GARIMPO_DATA_FILE || resolve(fileURLToPath(new URL('../data/garimpo-rooms.json', import.meta.url)));
 
 export function start({ port = Number(process.env.PORT) || 8787, host = '0.0.0.0', file = DATA_FILE, garimpoFile = file === null ? null : GARIMPO_FILE } = {}) {
