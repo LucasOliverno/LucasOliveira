@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { Rooms } from './rooms.mjs';
 import { GarimpoRooms } from './garimpoRooms.mjs';
 import { createMomentum } from './momentum.mjs';
+import { createWhatsApp } from './whatsapp/index.mjs';
 
 const DIST = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
 const WS_PATH = '/mandato/ws';
@@ -44,6 +45,8 @@ async function fileFor(pathname) {
 async function serve(req, res) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/momentum/api/') && await momentum(req, res, url.pathname)) return;
+  if (await whatsapp.handle(req, res, url)) return; // /api/webhooks/whatsapp e /admin/whatsapp
+  if (url.pathname === '/health') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ status: 'ok', ...whatsapp.health() })); return; }
   if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
   if (url.pathname === '/mandato') { res.writeHead(301, { location: `/mandato/${url.search}` }); res.end(); return; }
@@ -74,9 +77,12 @@ async function serve(req, res) {
 // Salas salvas em arquivo (MANDATO_DATA_FILE). Em produção, aponte para um volume persistente para sobreviver a deploys.
 const DATA_FILE = process.env.MANDATO_DATA_FILE || resolve(fileURLToPath(new URL('../data/rooms.json', import.meta.url)));
 const momentum = createMomentum(process.env.MOMENTUM_DATA_DIR || dirname(DATA_FILE));
+// WhatsApp (webhook Meta + Fireworks + painel): dados no mesmo volume. Configuração 100% por variáveis de ambiente.
+const whatsapp = createWhatsApp({ file: process.env.WHATSAPP_DATA_FILE || join(process.env.MOMENTUM_DATA_DIR || dirname(DATA_FILE), 'whatsapp.json') });
 const GARIMPO_FILE = process.env.GARIMPO_DATA_FILE || resolve(fileURLToPath(new URL('../data/garimpo-rooms.json', import.meta.url)));
 
 export function start({ port = Number(process.env.PORT) || 8787, host = '0.0.0.0', file = DATA_FILE, garimpoFile = file === null ? null : GARIMPO_FILE } = {}) {
+  if (file !== null && process.env.WHATSAPP_WORKER !== 'false') whatsapp.start(); // testes (file: null) não iniciam o worker
   const rooms = new Rooms({ file });
   const garimpo = new GarimpoRooms({ file: garimpoFile });
   const server = createServer((req, res) => { serve(req, res).catch(() => { res.writeHead(500); res.end(); }); });
@@ -122,7 +128,7 @@ export function start({ port = Number(process.env.PORT) || 8787, host = '0.0.0.0
   }, 25000);
   beat.unref();
 
-  return new Promise((ok) => server.listen(port, host, () => ok({ server, wss, rooms, gwss, garimpo, port: server.address().port, close: () => { clearInterval(beat); rooms.flush(); garimpo.flush(); for (const r of garimpo.rooms.values()) clearTimeout(r.botTimer); clearInterval(garimpo.sweeper); for (const c of gwss.clients) c.terminate(); for (const r of rooms.rooms.values()) clearTimeout(r.botTimer); rooms.sweeper && clearInterval(rooms.sweeper); for (const c of wss.clients) c.terminate(); server.close(); } })));
+  return new Promise((ok) => server.listen(port, host, () => ok({ server, wss, rooms, gwss, garimpo, port: server.address().port, close: () => { whatsapp.stop(); clearInterval(beat); rooms.flush(); garimpo.flush(); for (const r of garimpo.rooms.values()) clearTimeout(r.botTimer); clearInterval(garimpo.sweeper); for (const c of gwss.clients) c.terminate(); for (const r of rooms.rooms.values()) clearTimeout(r.botTimer); rooms.sweeper && clearInterval(rooms.sweeper); for (const c of wss.clients) c.terminate(); server.close(); } })));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

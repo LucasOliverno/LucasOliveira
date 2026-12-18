@@ -1,0 +1,88 @@
+// WhatsApp Cloud API (Meta): validação de assinatura, parsing de eventos e envio.
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export class ApiError extends Error {
+  constructor(message, { transient = false, status = 0 } = {}) { super(message); this.transient = transient; this.status = status; }
+}
+
+/** X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(corpo bruto, META_APP_SECRET). Comparação em tempo constante. */
+export function verifySignature(raw, header, secret) {
+  if (!secret || typeof header !== 'string') return false;
+  const m = /^sha256=([0-9a-f]{64})$/i.exec(header.trim());
+  if (!m) return false;
+  const expected = createHmac('sha256', secret).update(raw).digest();
+  const got = Buffer.from(m[1], 'hex');
+  return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+const digits = (s) => String(s || '').replace(/\D/g, '');
+
+function contentOf(m) {
+  switch (m.type) {
+    case 'text': return m.text?.body ?? '';
+    case 'button': return m.button?.text ?? '';
+    case 'interactive': return m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '';
+    case 'image': case 'video': case 'document': return `[${m.type}]${m[m.type]?.caption ? ' ' + m[m.type].caption : ''}`;
+    case 'audio': case 'sticker': case 'location': case 'contacts': return `[${m.type}]`;
+    default: return `[${m.type || 'desconhecido'}]`;
+  }
+}
+
+/**
+ * Percorre todos os entries/changes/messages/statuses.
+ * Ignora: reações, mensagens da própria empresa (from == número do negócio) e campos que não são "messages".
+ */
+export function parseEvents(body) {
+  const messages = [], statuses = [];
+  if (!body || body.object !== 'whatsapp_business_account' || !Array.isArray(body.entry)) return { messages, statuses };
+  for (const entry of body.entry) {
+    for (const change of entry?.changes ?? []) {
+      if (change?.field !== 'messages') continue;
+      const v = change.value ?? {};
+      const phoneNumberId = String(v.metadata?.phone_number_id ?? '');
+      const own = digits(v.metadata?.display_phone_number);
+      const names = new Map((v.contacts ?? []).map((c) => [String(c.wa_id), c.profile?.name || '']));
+      for (const m of v.messages ?? []) {
+        if (!m?.id || !m.from || m.type === 'reaction') continue;
+        if (own && digits(m.from) === own) continue; // enviada pela própria empresa
+        messages.push({
+          id: String(m.id), from: String(m.from), name: names.get(String(m.from)) || '',
+          timestamp: (Number(m.timestamp) || Math.floor(Date.now() / 1000)) * 1000,
+          type: String(m.type || 'unknown'), content: contentOf(m), phoneNumberId,
+        });
+      }
+      for (const s of v.statuses ?? []) {
+        if (s?.id && s.status) statuses.push({ id: String(s.id), status: String(s.status), errors: s.errors ?? null, phoneNumberId });
+      }
+    }
+  }
+  return { messages, statuses };
+}
+
+/** POST /{version}/{phone_number_id}/messages. Nunca inclui o token em mensagens de erro. */
+export async function sendText({ cfg, fetchImpl = fetch, phoneNumberId, to, body }) {
+  const url = `https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }),
+      signal: AbortSignal.timeout(cfg.metaTimeoutMs),
+    });
+  } catch (e) {
+    throw new ApiError(`Meta: falha de rede/timeout (${e?.name || 'erro'})`, { transient: true });
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* corpo não-JSON */ }
+  if (!res.ok) {
+    const err = data?.error;
+    const detail = err ? `${err.code ?? ''}${err.error_subcode ? '/' + err.error_subcode : ''} ${String(err.message || '').slice(0, 200)}`.trim() : '';
+    // 131047 = fora da janela de 24h; 190 = token inválido -> não adianta repetir
+    const transient = res.status === 429 || res.status >= 500 || err?.is_transient === true;
+    throw new ApiError(`Meta HTTP ${res.status}${detail ? ': ' + detail : ''}`, { transient, status: res.status });
+  }
+  const id = data?.messages?.[0]?.id;
+  if (!id) throw new ApiError('Meta: resposta sem message id', { transient: false, status: res.status });
+  return { id };
+}

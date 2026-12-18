@@ -13,6 +13,7 @@
     "sim:mandato": "node src/mandato/test/sim.mjs",
     "diag:mandato": "node src/mandato/test/diag.mjs",
     "start": "node server/index.mjs",
+    "test:whatsapp": "node --test server/whatsapp/test/whatsapp.test.mjs",
     "server": "node server/index.mjs",
     "test:online": "node src/mandato/test/online.mjs",
     "audit:mandato": "node src/mandato/test/audit.mjs",

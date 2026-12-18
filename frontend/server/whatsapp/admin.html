@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>WhatsApp · Painel</title>
+<style>
+:root{--bg:#0e0f12;--card:#16181d;--line:#262a33;--tx:#e8eaee;--mut:#8b92a1;--ac:#4ade80;--bad:#f87171;--in:#1f2430;--out:#173326}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.p{background:var(--ac);color:#06210f;border-color:var(--ac);font-weight:600}button.d{color:var(--bad)}button:disabled{opacity:.5}
+input,textarea,select{width:100%;background:#0b0c0f;border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+textarea{min-height:80px;resize:vertical}label{display:block;margin:12px 0 4px;color:var(--mut);font-size:13px}
+header{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:3;flex-wrap:wrap}
+header h1{font-size:16px;margin:0;flex:1}nav{display:flex;gap:4px;overflow-x:auto;padding:8px 10px;border-bottom:1px solid var(--line)}
+nav button{white-space:nowrap}nav button.on{background:var(--ac);color:#06210f;border-color:var(--ac)}
+main{padding:14px;max-width:1100px;margin:auto}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.kpi b{display:block;font-size:24px}.kpi span{color:var(--mut);font-size:13px}
+.split{display:grid;grid-template-columns:320px 1fr;gap:12px}@media(max-width:760px){.split{grid-template-columns:1fr}.split.chat .list{display:none}.split:not(.chat) .pane{display:none}}
+.row{padding:10px;border-bottom:1px solid var(--line);cursor:pointer}.row:hover,.row.on{background:#1b1e25}.row small{color:var(--mut);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:1px 7px;color:var(--mut);margin-left:6px}.tag.g{color:var(--ac);border-color:var(--ac)}.tag.b{color:var(--bad);border-color:var(--bad)}
+.msgs{display:flex;flex-direction:column;gap:6px;max-height:55vh;overflow:auto;padding:4px}.m{max-width:82%;padding:8px 11px;border-radius:12px;background:var(--in);white-space:pre-wrap;word-break:break-word}
+.m.out{align-self:flex-end;background:var(--out)}.m small{display:block;color:var(--mut);font-size:11px;margin-top:3px}
+.bar{display:flex;gap:8px;margin-top:10px}.bar input{flex:1}.sw{display:flex;align-items:center;gap:8px}.sw input{width:auto}
+#login{max-width:340px;margin:18vh auto;padding:0 14px}.err{color:var(--bad);min-height:20px;font-size:13px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);font-size:14px}th{color:var(--mut);font-weight:500}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="login" class="hide"><div class="card"><h1 style="margin-top:0;font-size:18px">Painel WhatsApp</h1><label>Segredo de administração</label><input id="sec" type="password" autocomplete="current-password"><div class="err" id="lerr"></div><button class="p" id="lbtn" style="width:100%">Entrar</button></div></div>
+<div id="app" class="hide">
+<header><h1>WhatsApp · <span id="bname"></span></h1><label class="sw" style="margin:0"><input type="checkbox" id="gai"> IA global</label><button id="out">Sair</button></header>
+<nav id="tabs"></nav>
+<main id="view"></main>
+</div>
+<script>
+const $=s=>document.querySelector(s),T=['Conversas','Contactos','Empresa','Indicadores','Falhas'];
+let tab='Conversas',cur=null,me=null,poll=null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=t=>t?new Date(t).toLocaleString('pt-PT',{dateStyle:'short',timeStyle:'short'}):'';
+async function api(p,o={}){const r=await fetch('/admin/whatsapp/api'+p,{method:o.m||'GET',headers:o.b?{'content-type':'application/json'}:{},body:o.b?JSON.stringify(o.b):undefined,credentials:'same-origin'});
+ const j=await r.json().catch(()=>({}));if(r.status===401&&p!=='/login'){show(false);throw new Error('401')}if(!r.ok)throw new Error(j.error||('Erro '+r.status));return j}
+function show(on){$('#login').classList.toggle('hide',on);$('#app').classList.toggle('hide',!on);if(!on)clearInterval(poll)}
+async function boot(){try{me=await api('/me');show(true);$('#bname').textContent=me.businesses[0]?.name||'sem empresa';$('#gai').checked=me.ai_enabled;
+ $('#tabs').innerHTML=T.map(t=>`<button data-t="${t}" class="${t===tab?'on':''}">${t}</button>`).join('');render();clearInterval(poll);poll=setInterval(()=>{if(!document.hidden&&!document.activeElement.matches('input,textarea'))render(true)},8000)}catch(e){show(false)}}
+$('#lbtn').onclick=async()=>{try{await api('/login',{m:'POST',b:{secret:$('#sec').value}});$('#sec').value='';boot()}catch(e){$('#lerr').textContent=e.message}};
+$('#sec').onkeydown=e=>{if(e.key==='Enter')$('#lbtn').click()};
+$('#out').onclick=async()=>{await api('/logout',{m:'POST',b:{}});show(false)};
+$('#gai').onchange=async e=>{await api('/settings',{m:'PUT',b:{ai_enabled:e.target.checked}})};
+$('#tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;tab=t;cur=null;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));render()};
+async function render(quiet){const v=$('#view');try{await({Conversas:vConv,Contactos:vCont,Empresa:vEmp,Indicadores:vInd,Falhas:vFail}[tab])(v,quiet)}catch(e){if(e.message!=='401')v.innerHTML=`<div class="card err">${esc(e.message)}</div>`}}
+async function vConv(v,quiet){const list=await api('/conversations');
+ const L=list.map(c=>`<div class="row ${c.id===cur?'on':''}" data-c="${c.id}"><b>${esc(c.contact?.name||c.contact?.whatsapp_id)}</b>${c.unanswered?'<span class="tag b">sem resposta</span>':''}${c.status==='handoff'?'<span class="tag b">humano</span>':''}${c.ai_enabled?'<span class="tag g">IA</span>':'<span class="tag">IA off</span>'}<small>${esc(c.last?.content||'')}</small></div>`).join('')||'<div class="row">Sem conversas ainda.</div>';
+ if(!quiet||!v.querySelector('.split')){v.innerHTML=`<div class="split ${cur?'chat':''}"><div class="card list" style="padding:0">${L}</div><div class="card pane" id="pane">Selecione uma conversa.</div></div>`}else v.querySelector('.list').innerHTML=L;
+ v.querySelector('.list').onclick=e=>{const r=e.target.closest('[data-c]');if(r){cur=+r.dataset.c;vConv(v)}};
+ if(cur)await pane(v)}
+async function pane(v){const c=await api('/conversations/'+cur),p=$('#pane');const keep=p.querySelector('#txt')?.value||'';
+ p.innerHTML=`<button id="back" class="hide" style="margin-bottom:8px">← Voltar</button><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="flex:1">${esc(c.contact.name||c.contact.whatsapp_id)} <small style="color:var(--mut)">+${esc(c.contact.whatsapp_id)}</small></b><label class="sw" style="margin:0"><input type="checkbox" id="cai" ${c.ai_enabled?'checked':''}> IA nesta conversa</label></div>
+ ${c.status==='handoff'?'<p class="tag b" style="display:inline-block">Encaminhada para humano</p>':''}
+ <div class="msgs" id="ms">${c.messages.map(m=>`<div class="m ${m.direction}">${esc(m.content)}<small>${fmt(m.timestamp)} · ${m.direction==='in'?'cliente':(m.source==='human'?'humano':'IA')}${m.direction==='out'?' · '+esc(m.status):''}${m.output_tokens?` · ${m.input_tokens}/${m.output_tokens} tok`:''}</small></div>`).join('')}</div>
+ <div class="bar"><input id="txt" placeholder="${c.window_open?'Escrever mensagem manual…':'Janela de 24h fechada'}" ${c.window_open?'':'disabled'}><button class="p" id="snd" ${c.window_open?'':'disabled'}>Enviar</button></div><div class="err" id="serr"></div>`;
+ $('#txt').value=keep;const ms=$('#ms');ms.scrollTop=ms.scrollHeight;
+ if(matchMedia('(max-width:760px)').matches){const b=$('#back');b.classList.remove('hide');b.onclick=()=>{cur=null;vConv($('#view'))}}
+ $('#cai').onchange=async e=>{await api('/conversations/'+cur,{m:'PATCH',b:{ai_enabled:e.target.checked}});vConv(v)};
+ const s=async()=>{const t=$('#txt').value.trim();if(!t)return;$('#snd').disabled=true;try{await api(`/conversations/${cur}/send`,{m:'POST',b:{text:t}});$('#txt').value='';vConv(v)}catch(e){$('#serr').textContent=e.message;$('#snd').disabled=false}};
+ $('#snd').onclick=s;$('#txt').onkeydown=e=>{if(e.key==='Enter')s()}}
+async function vCont(v){const l=await api('/contacts');v.innerHTML=`<div class="card" style="overflow:auto"><table><tr><th>Nome</th><th>Número</th><th>Última interação</th><th></th></tr>${l.map(c=>`<tr><td>${esc(c.name||'—')}</td><td>+${esc(c.whatsapp_id)}</td><td>${fmt(c.last_interaction)}</td><td><button class="d" data-d="${c.id}">Apagar dados</button></td></tr>`).join('')||'<tr><td colspan=4>Sem contactos.</td></tr>'}</table></div>`;
+ v.onclick=async e=>{const id=e.target.dataset.d;if(id&&confirm('Apagar este contacto e todas as suas mensagens (LGPD/RGPD)? Não pode ser desfeito.')){await api('/contacts/'+id,{m:'DELETE'});vCont(v)}}}
+const F=[['company','Nome da empresa'],['description','Descrição'],['services','Serviços oferecidos'],['hours','Horário de funcionamento'],['region','Região atendida'],['commercial','Informações comerciais (preços só se forem reais)'],['faq','Perguntas frequentes'],['tone','Tom de comunicação'],['qualification','Regras para qualificação de leads'],['handoff','Regras para encaminhamento humano'],['extra','Instruções adicionais']];
+async function vEmp(v){const b=await api('/business');v.innerHTML=`<div class="card"><label>Idioma</label><select id="lang"><option value="pt-PT">Português (Portugal)</option><option value="pt-BR">Português (Brasil)</option></select>
+ ${F.map(([k,l])=>`<label>${l}</label>${['company','tone'].includes(k)?`<input data-k="${k}">`:`<textarea data-k="${k}"></textarea>`}`).join('')}
+ <label class="sw"><input type="checkbox" id="act"> Empresa ativa</label><div class="bar"><button class="p" id="sv">Guardar</button><span id="ok" class="tag g hide">Guardado</span></div><div class="err" id="eerr"></div></div>`;
+ $('#lang').value=b.language;$('#act').checked=b.active;v.querySelectorAll('[data-k]').forEach(i=>i.value=b.profile[i.dataset.k]||'');
+ $('#sv').onclick=async()=>{const profile={};v.querySelectorAll('[data-k]').forEach(i=>profile[i.dataset.k]=i.value);try{await api('/business',{m:'PUT',b:{name:profile.company,language:$('#lang').value,active:$('#act').checked,profile}});$('#ok').classList.remove('hide');setTimeout(()=>$('#ok').classList.add('hide'),2000)}catch(e){$('#eerr').textContent=e.message}}}
+async function vInd(v){const s=await api('/stats');const k=(n,l)=>`<div class="card kpi"><b>${n}</b><span>${l}</span></div>`;
+ v.innerHTML=`<div class="grid">${k(s.messages_in,'Recebidas')}${k(s.messages_out,'Enviadas')}${k(s.messages_in_24h,'Recebidas (24h)')}${k(s.messages_out_24h,'Enviadas (24h)')}${k(s.input_tokens,'Tokens de entrada')}${k(s.output_tokens,'Tokens de saída')}${k(s.contacts,'Contactos')}${k(s.handoff,'Em atendimento humano')}${k(s.jobs_pending,'Na fila')}${k(s.jobs_failed+s.send_failures,'Falhas')}</div>
+ <div class="card"><b>Estado</b><p>Meta: ${me.configured.meta?'configurado':'<span class="err">incompleto</span>'} · Fireworks: ${me.configured.fireworks?'configurado ('+esc(me.configured.model)+')':'<span class="err">falta chave/modelo</span>'} · Debounce: ${me.configured.debounce_s}s</p><p>Callback URL: <code>${esc(me.configured.callback_url)}</code></p></div>`}
+async function vFail(v){const j=await api('/jobs?status=failed');v.innerHTML=`<div class="card" style="overflow:auto"><table><tr><th>Job</th><th>Conversa</th><th>Tentativas</th><th>Erro</th><th></th></tr>${j.map(x=>`<tr><td>#${x.id}<br><small>${fmt(x.created_at)}</small></td><td>${x.conversation_id}</td><td>${x.attempts}</td><td>${esc(x.last_error)}</td><td><button data-r="${x.id}">Tentar de novo</button></td></tr>`).join('')||'<tr><td colspan=5>Sem falhas de processamento. 🎉</td></tr>'}</table></div>`;
+ v.onclick=async e=>{const id=e.target.dataset.r;if(id){await api(`/jobs/${id}/retry`,{m:'POST',b:{}});vFail(v)}}}
+boot();
+</script>
+</body>
+</html>
