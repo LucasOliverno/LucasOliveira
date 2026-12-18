@@ -30,6 +30,12 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
   const store = new Store({ file, now });
   const service = createService({ store, cfg, fetchImpl, now, sleep });
   const ready = store.init().then(() => {
+    // Modo empresa única: se o número do ambiente mudou, a empresa existente (e o seu perfil) passa para o novo número.
+    const only = store.businesses();
+    if (cfg.phoneNumberId && only.length === 1 && only[0].phone_number_id !== cfg.phoneNumberId) {
+      only[0].phone_number_id = cfg.phoneNumberId;
+      return store.save();
+    }
     if (cfg.phoneNumberId && !store.businessByPhone(cfg.phoneNumberId)) {
       store.ensureBusiness({ name: env.BUSINESS_NAME || 'Minha empresa', phone_number_id: cfg.phoneNumberId, language: cfg.language });
       return store.save();
