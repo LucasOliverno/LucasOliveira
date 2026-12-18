@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { EMPTY_PROFILE } from './prompt.mjs';
 
 const RANK = { failed: 0, sent: 1, delivered: 2, read: 3 };
-const empty = () => ({ seq: 0, settings: {}, businesses: [], contacts: [], conversations: [], messages: [], jobs: [] });
+const empty = () => ({ seq: 0, settings: {}, businesses: [], contacts: [], conversations: [], messages: [], jobs: [], usage: [] });
 
 export class Store {
   constructor({ file = null, now = Date.now } = {}) {
@@ -109,6 +109,18 @@ export class Store {
     return true;
   }
 
+  // ── consumo da Fireworks (toda chamada, enviada ou descartada) ───────────
+  addUsage({ bid, convId, input, output, kind = 'sent' }) {
+    this.db.usage.push({ id: this.id(), business_id: bid, conversation_id: convId, ts: this.now(), input: input || 0, output: output || 0, kind });
+  }
+  usage(bid) { return this.db.usage.filter((u) => u.business_id === bid); }
+  markUsage(bid, convId, kind) { // a última chamada da conversa passou a ser "descartada"
+    const u = [...this.db.usage].reverse().find((x) => x.business_id === bid && x.conversation_id === convId);
+    if (u) u.kind = kind;
+  }
+  pricing() { return { input_per_m: 0, output_per_m: 0, currency: 'USD', ...(this.db.settings.pricing || {}) }; }
+  setPricing(p) { this.db.settings.pricing = { ...this.pricing(), ...p }; }
+
   // ── jobs ─────────────────────────────────────────────────────────────────
   /** Debounce deslizante: se já existe job pendente da conversa, apenas adia; senão cria. */
   enqueueReply(bid, convId, runAt) {
@@ -129,6 +141,7 @@ export class Store {
     const keep = (x) => !(x.business_id === bid && convIds.has(x.conversation_id));
     this.db.messages = this.db.messages.filter(keep);
     this.db.jobs = this.db.jobs.filter(keep);
+    this.db.usage = this.db.usage.filter(keep);
     this.db.conversations = this.db.conversations.filter((c) => !(c.business_id === bid && c.contact_id === contactId));
     const n = this.db.contacts.length;
     this.db.contacts = this.db.contacts.filter((c) => !(c.business_id === bid && c.id === contactId));
@@ -139,6 +152,7 @@ export class Store {
     const cut = this.now() - days * 86400_000;
     const before = this.db.messages.length;
     this.db.messages = this.db.messages.filter((m) => m.timestamp >= cut);
+    this.db.usage = this.db.usage.filter((u) => u.ts >= cut);
     this.db.jobs = this.db.jobs.filter((j) => j.status === 'pending' || j.status === 'running' || j.created_at >= cut);
     const live = new Set(this.db.messages.map((m) => m.conversation_id));
     const dead = this.db.conversations.filter((c) => !live.has(c.id) && c.created_at < cut).map((c) => c.id);

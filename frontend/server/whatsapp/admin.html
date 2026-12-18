@@ -36,7 +36,7 @@ main{padding:14px;max-width:1100px;margin:auto}.card{background:var(--card);bord
 <main id="view"></main>
 </div>
 <script>
-const $=s=>document.querySelector(s),T=['Conversas','Contactos','Empresa','Indicadores','Falhas'];
+const $=s=>document.querySelector(s),T=['Conversas','Contactos','Empresa','Indicadores','Gastos','Falhas'];
 let tab='Conversas',cur=null,me=null,poll=null;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=t=>t?new Date(t).toLocaleString('pt-PT',{dateStyle:'short',timeStyle:'short'}):'';
@@ -50,7 +50,7 @@ $('#sec').onkeydown=e=>{if(e.key==='Enter')$('#lbtn').click()};
 $('#out').onclick=async()=>{await api('/logout',{m:'POST',b:{}});show(false)};
 $('#gai').onchange=async e=>{await api('/settings',{m:'PUT',b:{ai_enabled:e.target.checked}})};
 $('#tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;tab=t;cur=null;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));render()};
-async function render(quiet){const v=$('#view');try{await({Conversas:vConv,Contactos:vCont,Empresa:vEmp,Indicadores:vInd,Falhas:vFail}[tab])(v,quiet)}catch(e){if(e.message!=='401')v.innerHTML=`<div class="card err">${esc(e.message)}</div>`}}
+async function render(quiet){const v=$('#view');try{await({Conversas:vConv,Contactos:vCont,Empresa:vEmp,Indicadores:vInd,Gastos:vCost,Falhas:vFail}[tab])(v,quiet)}catch(e){if(e.message!=='401')v.innerHTML=`<div class="card err">${esc(e.message)}</div>`}}
 async function vConv(v,quiet){const list=await api('/conversations');
  const L=list.map(c=>`<div class="row ${c.id===cur?'on':''}" data-c="${c.id}"><b>${esc(c.contact?.name||c.contact?.whatsapp_id)}</b>${c.unanswered?'<span class="tag b">sem resposta</span>':''}${c.status==='handoff'?'<span class="tag b">humano</span>':''}${c.ai_enabled?'<span class="tag g">IA</span>':'<span class="tag">IA off</span>'}<small>${esc(c.last?.content||'')}</small></div>`).join('')||'<div class="row">Sem conversas ainda.</div>';
  if(!quiet||!v.querySelector('.split')){v.innerHTML=`<div class="split ${cur?'chat':''}"><div class="card list" style="padding:0">${L}</div><div class="card pane" id="pane">Selecione uma conversa.</div></div>`}else v.querySelector('.list').innerHTML=L;
@@ -77,6 +77,23 @@ async function vEmp(v){const b=await api('/business');v.innerHTML=`<div class="c
 async function vInd(v){const s=await api('/stats');const k=(n,l)=>`<div class="card kpi"><b>${n}</b><span>${l}</span></div>`;
  v.innerHTML=`<div class="grid">${k(s.messages_in,'Recebidas')}${k(s.messages_out,'Enviadas')}${k(s.messages_in_24h,'Recebidas (24h)')}${k(s.messages_out_24h,'Enviadas (24h)')}${k(s.input_tokens,'Tokens de entrada')}${k(s.output_tokens,'Tokens de saída')}${k(s.contacts,'Contactos')}${k(s.handoff,'Em atendimento humano')}${k(s.jobs_pending,'Na fila')}${k(s.jobs_failed+s.send_failures,'Falhas')}</div>
  <div class="card"><b>Estado</b><p>Meta: ${me.configured.meta?'configurado':'<span class="err">incompleto</span>'} · Fireworks: ${me.configured.fireworks?'configurado ('+esc(me.configured.model)+')':'<span class="err">falta chave/modelo</span>'} · Debounce: ${me.configured.debounce_s}s</p><p>Callback URL: <code>${esc(me.configured.callback_url)}</code></p></div>`}
+const money=(n,c)=>new Intl.NumberFormat('pt-PT',{style:'currency',currency:c||'USD',minimumFractionDigits:2,maximumFractionDigits:4}).format(n||0);
+const num=n=>new Intl.NumberFormat('pt-PT').format(Math.round(n||0));
+async function vCost(v,quiet){const c=await api('/costs?days=30'),cur=c.pricing.currency,P=c.priced;
+ const k=(a,l,s)=>`<div class="card kpi"><b>${P?money(a.cost,cur):num(a.input+a.output)}</b><span>${l}</span><small style="display:block;color:var(--mut)">${num(a.calls)} chamadas · ${num(a.input)} in / ${num(a.output)} out${P?'':' tokens'}</small></div>`;
+ const max=Math.max(1,...c.daily.map(d=>P?d.cost:d.input+d.output));
+ const bars=c.daily.map(d=>{const val=P?d.cost:d.input+d.output,h=Math.max(val?3:0,Math.round(val/max*100));return `<div title="${d.day}: ${P?money(d.cost,cur):num(val)+' tokens'} · ${d.messages_in} recebidas / ${d.messages_out} enviadas" style="flex:1;display:flex;align-items:flex-end;height:110px"><div style="width:100%;height:${h}%;background:var(--ac);border-radius:3px 3px 0 0;opacity:${val?1:.15}"></div></div>`}).join('');
+ if(quiet&&$('#pform')){}
+ v.innerHTML=(P?'':`<div class="card" style="border-color:var(--bad)">Defina o preço do modelo abaixo para ver o custo em dinheiro. Por enquanto só aparecem tokens.</div>`)+
+ `<div class="grid">${k(c.totals.today,'Hoje')}${k(c.totals.d7,'Últimos 7 dias')}${k(c.totals.d30,'Últimos 30 dias')}${k(c.totals.all,'Total')}</div>
+ <div class="grid"><div class="card kpi"><b>${P?money(c.projection_30d,cur):'—'}</b><span>Projeção 30 dias (média dos últimos 7)</span></div><div class="card kpi"><b>${P?money(c.avg_cost_per_reply,cur):'—'}</b><span>Custo médio por resposta</span></div><div class="card kpi"><b>${num(c.avg_tokens_per_reply)}</b><span>Tokens médios por resposta</span></div><div class="card kpi"><b>${num(c.discarded.input+c.discarded.output)}</b><span>Tokens em respostas descartadas (${c.discarded.calls})</span></div></div>
+ <div class="card"><b>${P?'Custo':'Tokens'} por dia (30 dias)</b><div style="display:flex;gap:2px;margin-top:10px">${bars}</div><small style="color:var(--mut)">${esc(c.daily[0].day)} → ${esc(c.daily.at(-1).day)}</small></div>
+ <div class="card" style="overflow:auto"><b>Conversas que mais gastam</b><table><tr><th>Contacto</th><th>Chamadas</th><th>Tokens in</th><th>Tokens out</th><th>${P?'Custo':''}</th></tr>${c.per_conversation.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.calls}</td><td>${num(x.input)}</td><td>${num(x.output)}</td><td>${P?money(x.cost,cur):''}</td></tr>`).join('')||'<tr><td colspan=5>Sem consumo ainda.</td></tr>'}</table></div>
+ <div class="card" id="pform"><b>Preço do modelo${c.model?' · '+esc(c.model):''}</b><p style="color:var(--mut);margin:6px 0">Copie da página de preços da Fireworks (valor por 1 milhão de tokens). O custo é uma estimativa: tokens × preço.</p>
+ <div class="grid"><div><label>Entrada / 1M tokens</label><input id="pi" type="number" step="any" min="0" value="${c.pricing.input_per_m}"></div><div><label>Saída / 1M tokens</label><input id="po" type="number" step="any" min="0" value="${c.pricing.output_per_m}"></div><div><label>Moeda</label><input id="pc" maxlength="4" value="${esc(cur)}"></div></div>
+ <div class="bar"><button class="p" id="psv">Guardar preço</button><span id="pok" class="tag g hide">Guardado</span></div></div>
+ <div class="card"><b>WhatsApp (Meta)</b><p style="color:var(--mut);margin:6px 0">${esc(c.meta_note)}</p></div>`;
+ $('#psv').onclick=async()=>{await api('/pricing',{m:'PUT',b:{input_per_m:$('#pi').value,output_per_m:$('#po').value,currency:$('#pc').value}});vCost(v)}}
 async function vFail(v){const j=await api('/jobs?status=failed');v.innerHTML=`<div class="card" style="overflow:auto"><table><tr><th>Job</th><th>Conversa</th><th>Tentativas</th><th>Erro</th><th></th></tr>${j.map(x=>`<tr><td>#${x.id}<br><small>${fmt(x.created_at)}</small></td><td>${x.conversation_id}</td><td>${x.attempts}</td><td>${esc(x.last_error)}</td><td><button data-r="${x.id}">Tentar de novo</button></td></tr>`).join('')||'<tr><td colspan=5>Sem falhas de processamento. 🎉</td></tr>'}</table></div>`;
  v.onclick=async e=>{const id=e.target.dataset.r;if(id){await api(`/jobs/${id}/retry`,{m:'POST',b:{}});vFail(v)}}}
 boot();

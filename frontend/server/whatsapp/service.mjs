@@ -73,15 +73,16 @@ export function createService({ store, cfg, fetchImpl = fetch, sleep, now = Date
 
     if (!job.reply || job.reply.snapshot !== snapshot) {
       const r = await complete({ cfg, fetchImpl, messages: historyFor(biz, conv), sleep });
+      store.addUsage({ bid: biz.id, convId: conv.id, input: r.inputTokens, output: r.outputTokens, kind: 'sent' });
       let text = r.text, handoff = false;
       if (text.includes(HANDOFF_MARKER)) { handoff = true; text = text.split(HANDOFF_MARKER).join(''); }
       job.reply = { text: sanitize(text), handoff, inputTokens: r.inputTokens, outputTokens: r.outputTokens, snapshot };
       await store.save(); // não paga a inferência de novo se só o envio falhar
     }
     // Chegou mensagem nova, ou a IA foi desligada durante a inferência: descarta (o job novo cuida da resposta).
-    if (store.lastInbound(biz.id, conv.id).id !== snapshot) return 'skipped:superseded';
+    if (store.lastInbound(biz.id, conv.id).id !== snapshot) { store.markUsage(biz.id, conv.id, 'discarded'); return 'skipped:superseded'; }
     const why2 = blocker(biz, conv);
-    if (why2) return `skipped:${why2}`;
+    if (why2) { store.markUsage(biz.id, conv.id, 'discarded'); return `skipped:${why2}`; }
     if (!job.reply.text) throw new ApiError('Resposta vazia após sanitização', { transient: false });
 
     const sent = await sendText({ cfg, fetchImpl, phoneNumberId: biz.phone_number_id, to: contact.whatsapp_id, body: job.reply.text });

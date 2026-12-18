@@ -296,3 +296,25 @@ test('retenção remove mensagens antigas', async () => {
   now.adv(91 * 86400_000);
   assert.equal(s.wa.store.purge(90), 1); assert.equal(s.wa.store.db.contacts.length, 0); s.close();
 });
+
+test('custos: registra consumo de toda chamada, aplica preço e conta respostas descartadas', async () => {
+  const now = clock(); const s = await setup({ now });
+  const A = `${s.base}/admin/whatsapp/api`, h = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' };
+  const ts = () => Math.floor(now() / 1000);
+  // 1ª resposta enviada normalmente (50 in / 9 out)
+  await s.post(event([msg('w1', 'oi', '351911111111', ts())])); now.adv(6000); await s.wa.service.tick();
+  // 2ª: chega mensagem nova durante a inferência => resposta descartada, mas o consumo conta
+  let injected = false;
+  const orig = s.wa.store.lastInbound.bind(s.wa.store);
+  s.wa.store.lastInbound = (b, c) => { const r = orig(b, c); if (!injected && s.calls.fw.length === 2) { injected = true; s.wa.store.db.messages.push({ id: 9999, business_id: b, conversation_id: c, direction: 'in', timestamp: now(), content: 'x', message_type: 'text' }); return s.wa.store.db.messages.at(-1); } return r; };
+  await s.post(event([msg('w2', 'preços?', '351911111111', ts())])); now.adv(6000); await s.wa.service.tick();
+  const sem = await (await fetch(`${A}/costs`, { headers: h })).json();
+  assert.equal(sem.priced, false); assert.equal(sem.totals.all.calls, 2); assert.equal(sem.totals.all.input, 100); assert.equal(sem.discarded.calls, 1);
+  assert.equal((await fetch(`${A}/pricing`, { method: 'PUT', headers: h, body: JSON.stringify({ input_per_m: 1, output_per_m: 2, currency: 'usd' }) })).status, 200);
+  const c = await (await fetch(`${A}/costs?days=7`, { headers: h })).json();
+  assert.equal(c.priced, true); assert.equal(c.pricing.currency, 'USD'); assert.equal(c.daily.length, 7);
+  assert.ok(Math.abs(c.totals.all.cost - (100 / 1e6 + 18 * 2 / 1e6)) < 1e-12);
+  assert.equal(c.per_conversation.length, 1);
+  assert.equal((await fetch(`${A}/costs`)).status, 401, 'exige autenticação');
+  s.close();
+});

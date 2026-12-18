@@ -106,6 +106,46 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
     };
   }
 
+  // Custo estimado da Fireworks = tokens × preço por milhão informado no painel. A Meta não é cobrada aqui:
+  // respostas dentro da janela de 24h são mensagens de serviço (grátis até o limite mensal da Meta, ver Billing Hub).
+  function costs(bid, days) {
+    const pr = store.pricing(), tz = env.COSTS_TIMEZONE || 'America/Sao_Paulo';
+    const price = (i, o) => (i / 1e6) * pr.input_per_m + (o / 1e6) * pr.output_per_m;
+    const dayOf = (t) => new Date(t).toLocaleDateString('sv-SE', { timeZone: tz });
+    const agg = () => ({ calls: 0, input: 0, output: 0, cost: 0 });
+    const add = (a, u) => { a.calls++; a.input += u.input; a.output += u.output; a.cost += price(u.input, u.output); };
+    const rows = store.usage(bid), t = now();
+    const totals = { today: agg(), d7: agg(), d30: agg(), all: agg() }, discarded = agg(), byDay = new Map(), byConv = new Map();
+    for (const u of rows) {
+      add(totals.all, u);
+      if (dayOf(u.ts) === dayOf(t)) add(totals.today, u);
+      if (u.ts >= t - 7 * 86400_000) add(totals.d7, u);
+      if (u.ts >= t - 30 * 86400_000) add(totals.d30, u);
+      if (u.kind === 'discarded') add(discarded, u);
+      const d = dayOf(u.ts); if (!byDay.has(d)) byDay.set(d, { day: d, ...agg(), messages_in: 0, messages_out: 0 }); add(byDay.get(d), u);
+      if (!byConv.has(u.conversation_id)) byConv.set(u.conversation_id, { id: u.conversation_id, ...agg() }); add(byConv.get(u.conversation_id), u);
+    }
+    for (const m of store.db.messages) {
+      if (m.business_id !== bid) continue;
+      const d = dayOf(m.timestamp); if (!byDay.has(d)) byDay.set(d, { day: d, ...agg(), messages_in: 0, messages_out: 0 });
+      byDay.get(d)[m.direction === 'in' ? 'messages_in' : 'messages_out']++;
+    }
+    const daily = []; // dias consecutivos, inclusive sem uso
+    for (let i = days - 1; i >= 0; i--) { const d = dayOf(t - i * 86400_000); daily.push(byDay.get(d) || { day: d, ...agg(), messages_in: 0, messages_out: 0 }); }
+    const per_conversation = [...byConv.values()].sort((a, b) => b.cost - a.cost || b.output - a.output).slice(0, 10).map((c) => {
+      const conv = store.conversation(bid, c.id), ct = conv && store.getContact(bid, conv.contact_id);
+      return { ...c, name: ct ? (ct.name || ct.whatsapp_id) : '(apagado)' };
+    });
+    const sent = store.db.messages.filter((m) => m.business_id === bid && m.direction === 'out' && m.source !== 'human').length;
+    return {
+      pricing: pr, priced: pr.input_per_m > 0 || pr.output_per_m > 0, model: cfg.fwModel || null,
+      totals, discarded, daily, per_conversation,
+      avg_cost_per_reply: sent ? totals.all.cost / sent : 0, avg_tokens_per_reply: sent ? (totals.all.input + totals.all.output) / sent : 0,
+      projection_30d: totals.d7.cost / 7 * 30,
+      meta_note: 'A Meta não cobra aqui: as respostas são dentro da janela de 24 h (mensagens de serviço). Confirme o limite gratuito e a fatura no Billing Hub da Meta.',
+    };
+  }
+
   async function admin(req, res, url) {
     const path = url.pathname.slice(ADMIN.length) || '/';
     if (req.method === 'GET' && (path === '/' || path === '')) {
@@ -143,6 +183,12 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
 
     if (api === '/stats') return send(res, 200, stats(bid));
     if (api === '/settings' && req.method === 'PUT') { store.setAiEnabled(body.ai_enabled); await store.save(); return send(res, 200, { ai_enabled: store.aiEnabled(cfg.aiEnabled) }); }
+    if (api === '/costs' && req.method === 'GET') return send(res, 200, costs(bid, Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))));
+    if (api === '/pricing' && req.method === 'PUT') {
+      const n = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
+      store.setPricing({ input_per_m: n(body.input_per_m), output_per_m: n(body.output_per_m), currency: String(body.currency || 'USD').slice(0, 4).toUpperCase() });
+      await store.save(); return send(res, 200, store.pricing());
+    }
     if (api === '/business' && req.method === 'GET') return send(res, 200, view.business(biz));
     if (api === '/business' && req.method === 'PUT') {
       const patch = {};
