@@ -73,13 +73,17 @@ export function parseEvents(body) {
 }
 
 /** POST /{version}/{phone_number_id}/messages. Nunca inclui o token em mensagens de erro. */
+// Modelo novo de contas da Meta: cada envio é cobrado a UMA conta de mensagens. Se o token alcança mais de uma
+// (ou se a Meta escolhe uma que o token não acessa — erro #10 "Paid Message Account"), indica-se messaging_account_id.
+const withAccount = (payload, accountId) => (accountId ? { ...payload, messaging_account_id: String(accountId) } : payload);
+
 export function sendText({ cfg, fetchImpl = fetch, phoneNumberId, to, body }) {
-  return postMessage({ cfg, fetchImpl, phoneNumberId, token: cfg.accessToken, payload: { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } } });
+  return postMessage({ cfg, fetchImpl, phoneNumberId, token: cfg.accessToken, payload: withAccount({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }, cfg.messagingAccountId) });
 }
 
 /** Mensagem de modelo (template) aprovada — a única que pode abrir conversa fora da janela de 24 h. */
-export function sendTemplate({ cfg, fetchImpl = fetch, phoneNumberId, to, name, language = 'en_US', token = cfg.accessToken }) {
-  return postMessage({ cfg, fetchImpl, phoneNumberId, token, payload: { messaging_product: 'whatsapp', to, type: 'template', template: { name, language: { code: language } } } });
+export function sendTemplate({ cfg, fetchImpl = fetch, phoneNumberId, to, name, language = 'en_US', token = cfg.accessToken, messagingAccountId = cfg.messagingAccountId }) {
+  return postMessage({ cfg, fetchImpl, phoneNumberId, token, payload: withAccount({ messaging_product: 'whatsapp', to, type: 'template', template: { name, language: { code: language } } }, messagingAccountId) });
 }
 
 async function postMessage({ cfg, fetchImpl, phoneNumberId, token, payload }) {

@@ -35,7 +35,8 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
   const store = new Store({ file, now });
   const service = createService({ store, cfg, fetchImpl, now, sleep });
   // Credenciais obtidas pelo cadastro incorporado (guardadas no volume, modo 0600) têm prioridade sobre o ambiente.
-  const applyConnection = (c) => { if (c?.access_token) cfg.accessToken = c.access_token; if (c?.phone_number_id) cfg.phoneNumberId = c.phone_number_id; };
+  // messaging_account_id do bot só vem da ligação (a conta devolvida pelo cadastro), nunca de um valor solto do ambiente.
+  const applyConnection = (c) => { if (c?.access_token) cfg.accessToken = c.access_token; if (c?.phone_number_id) cfg.phoneNumberId = c.phone_number_id; if (c?.waba_id) cfg.messagingAccountId = c.waba_id; };
   const ready = store.init().then(() => {
     applyConnection(store.db.settings.meta);
     // Modo empresa única: se o número do ambiente mudou, a empresa existente (e o seu perfil) passa para o novo número.
@@ -201,8 +202,10 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
       if (!/^\d+$/.test(pid)) return send(res, 400, { error: 'phone_number_id inválido.' });
       if (to.length < 8 || to.length > 15) return send(res, 400, { error: 'Número de destino inválido (use DDI+DDD+número).' });
       if (!tk || /\s/.test(tk)) return send(res, 400, { error: 'Token inválido.' });
+      const acct = String(body.messaging_account_id || '').trim();
+      if (acct && !/^\d+$/.test(acct)) return send(res, 400, { error: 'ID da conta de mensagens inválido.' });
       try {
-        const r = await sendTemplate({ cfg, fetchImpl, phoneNumberId: pid, to, name: tpl, language: lang, token: tk });
+        const r = await sendTemplate({ cfg, fetchImpl, phoneNumberId: pid, to, name: tpl, language: lang, token: tk, messagingAccountId: acct || cfg.messagingAccountId });
         console.log('[whatsapp] envio de teste aceite pela Meta');
         return send(res, 200, { ok: true, message_id: r.id, phone_number_id: pid, to, template: tpl });
       } catch (e) {

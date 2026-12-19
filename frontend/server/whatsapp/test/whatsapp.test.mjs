@@ -427,6 +427,11 @@ test('envio de teste (App Review): manda o modelo hello_world com o token colado
   assert.deepEqual(c.body, { messaging_product: 'whatsapp', to: '5531999990000', type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } });
   assert.equal(JSON.stringify(j).includes('EAAtemporario'), false);
   assert.equal(JSON.stringify(s.wa.store.db).includes('EAAtemporario'), false, 'token não fica guardado');
+  // conta de mensagens indicada (modelo novo de contas da Meta)
+  await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ phone_number_id: '1493904753810045', messaging_account_id: '1140957172141843', to: '5531999990000' }) });
+  assert.equal(s.calls.meta.at(-1).body.messaging_account_id, '1140957172141843');
+  assert.equal((await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ to: '5531999990000', messaging_account_id: 'x1' }) })).status, 400);
+  s.calls.meta.length = 1;
   // sem token colado, usa o do servidor
   await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ to: '5531999990000' }) });
   assert.equal(s.calls.meta[1].auth, 'Bearer tok-secret-123'); assert.match(s.calls.meta[1].url, /\/111\/messages$/);
