@@ -18,13 +18,13 @@ const msg = (id, text, from = '351911111111', ts = Math.floor(Date.now() / 1000)
 async function setup({ env = {}, fireworks, meta, now } = {}) {
   const calls = { fw: [], meta: [] };
   const fetchImpl = async (url, opts) => {
-    const body = JSON.parse(opts.body);
+    const body = opts.body ? JSON.parse(opts.body) : null;
     if (String(url).includes('fireworks')) {
       calls.fw.push(body);
       return (fireworks ?? (() => ({ status: 200, json: { choices: [{ message: { content: 'Olá! Sou o assistente virtual.' } }], usage: { prompt_tokens: 50, completion_tokens: 9 } } })))(body, calls.fw.length);
     }
-    calls.meta.push({ url: String(url), auth: opts.headers.authorization, body });
-    return (meta ?? ((b, n) => ({ status: 200, json: { messages: [{ id: `wamid.OUT${n}` }] } })))(body, calls.meta.length);
+    calls.meta.push({ url: String(url), method: opts.method || 'GET', auth: opts.headers?.authorization, body });
+    return (meta ?? ((b, n) => ({ status: 200, json: { messages: [{ id: `wamid.OUT${n}` }] } })))(body, calls.meta.length, String(url), opts.method || 'GET');
   };
   const wrapped = async (url, opts) => {
     const r = await fetchImpl(url, opts);
@@ -316,5 +316,100 @@ test('custos: registra consumo de toda chamada, aplica preço e conta respostas 
   assert.ok(Math.abs(c.totals.all.cost - (100 / 1e6 + 18 * 2 / 1e6)) < 1e-12);
   assert.equal(c.per_conversation.length, 1);
   assert.equal((await fetch(`${A}/costs`)).status, 401, 'exige autenticação');
+  s.close();
+});
+
+// ── Coexistência, cadastro incorporado e raciocínio do modelo ──────────────────────────────────
+const echo = (id, to, text, { pid = PID } = {}) => ({ object: 'whatsapp_business_account', entry: [{ id: 'w', changes: [{ field: 'smb_message_echoes', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '351900000000', phone_number_id: pid }, message_echoes: [{ from: '351900000000', to, id, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+
+test('Fireworks: envia reasoning_effort=none por padrão; vazio não envia o campo', async () => {
+  const now = clock();
+  const s = await setup({ now });
+  await s.post(event([msg('wR1', 'oi', '351911111111', Math.floor(now() / 1000))])); now.adv(6000); await s.wa.service.tick();
+  assert.equal(s.calls.fw[0].reasoning_effort, 'none'); s.close();
+  const s2 = await setup({ now, env: { FIREWORKS_REASONING_EFFORT: '' } });
+  await s2.post(event([msg('wR2', 'oi', '351911111111', Math.floor(now() / 1000))])); now.adv(6000); await s2.wa.service.tick();
+  assert.equal('reasoning_effort' in s2.calls.fw[0], false); s2.close();
+});
+
+test('coexistência: resposta do dono pelo app (smb_message_echoes) entra no histórico e a IA sai da conversa', async () => {
+  const now = clock(); const s = await setup({ now });
+  await s.post(event([msg('wE1', 'Bom dia, preciso de um site', '351911111111', Math.floor(now() / 1000))]));
+  assert.equal((await s.post(echo('wamid.APP1', '351911111111', 'Olá! Aqui é o Lucas, já te ligo.'))).status, 200);
+  const out = s.wa.store.db.messages.find((m) => m.direction === 'out');
+  assert.equal(out.source, 'human_app'); assert.equal(out.content, 'Olá! Aqui é o Lucas, já te ligo.');
+  const conv = s.wa.store.db.conversations[0];
+  assert.equal(conv.status, 'handoff'); assert.equal(conv.ai_enabled, false);
+  now.adv(6000); await s.wa.service.tick();
+  assert.equal(s.calls.fw.length, 0, 'a IA não responde por cima do humano');
+  assert.equal(s.calls.meta.length, 0);
+  // eco repetido é ignorado
+  await s.post(echo('wamid.APP1', '351911111111', 'Olá! Aqui é o Lucas, já te ligo.'));
+  assert.equal(s.wa.store.db.messages.filter((m) => m.direction === 'out').length, 1);
+  s.close();
+});
+
+test('coexistência: COEX_HUMAN_TAKEOVER=false só regista o eco, sem desligar a IA', async () => {
+  const s = await setup({ env: { COEX_HUMAN_TAKEOVER: 'false' } });
+  await s.post(echo('wamid.APP2', '351922222222', 'Promoção de hoje'));
+  const conv = s.wa.store.db.conversations[0];
+  assert.equal(conv.ai_enabled, true); assert.notEqual(conv.status, 'handoff');
+  s.close();
+});
+
+test('parse: aceita cliente identificado só por ID de utilizador e ignora edições', () => {
+  const ev = event([{ from_user_id: 'BR.123abc', id: 'wU1', timestamp: '1', type: 'text', text: { body: 'oi' } }, { from: '351911111111', id: 'wU2', timestamp: '1', type: 'edit', edit: {} }]);
+  const { messages } = parseEvents(ev);
+  assert.equal(messages.length, 1); assert.equal(messages[0].from, 'BR.123abc');
+});
+
+test('cadastro incorporado: troca o código, inscreve a app, sincroniza e passa a usar o novo token e número', async () => {
+  const graph = (b, n, url, method) => {
+    if (url.includes('/oauth/access_token')) { assert.match(url, /client_id=999/); return { status: 200, json: { access_token: 'biz-token-novo-123' } }; }
+    if (url.includes('/555/phone_numbers')) return { status: 200, json: { data: [{ id: '777', display_phone_number: '+55 31 7214-0310' }] } };
+    if (url.endsWith('/555/subscribed_apps') && method === 'POST') return { status: 200, json: { success: true } };
+    if (/\/777\?fields=/.test(url)) return { status: 200, json: { display_phone_number: '+55 31 7214-0310', verified_name: 'Lucas Oliveira', platform_type: 'CLOUD_API', is_on_biz_app: true } };
+    if (url.endsWith('/777/smb_app_data')) return { status: 200, json: { request_id: `req-${b.sync_type}` } };
+    return { status: 200, json: { messages: [{ id: `wamid.OUT${n}` }] } };
+  };
+  const now = clock();
+  const s = await setup({ now, meta: graph, env: { META_APP_ID: '999', WHATSAPP_ES_CONFIG_ID: 'cfg-1' } });
+  const A = `${s.base}/admin/whatsapp/api`, h = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' };
+  assert.equal((await fetch(`${A}/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401, 'exige autenticação');
+  const pre = await (await fetch(`${A}/connect`, { headers: h })).json();
+  assert.equal(pre.ready, true); assert.equal(pre.app_id, '999'); assert.equal(pre.connection, null);
+  assert.equal((await fetch(`${A}/connect`, { method: 'POST', headers: h, body: JSON.stringify({ code: 'c', waba_id: 'abc' }) })).status, 422, 'valida o waba_id');
+  const r = await fetch(`${A}/connect`, { method: 'POST', headers: h, body: JSON.stringify({ code: 'codigo-123', waba_id: '555' }) });
+  const j = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(j));
+  assert.deepEqual(j.steps, ['token', 'numero', 'inscricao', 'sincronizacao']);
+  assert.equal(j.connection.coexistence, true); assert.equal(j.connection.phone_number_id, '777');
+  assert.equal(j.connection.sync.history.request_id, 'req-history');
+  assert.equal(JSON.stringify(j).includes('biz-token-novo-123'), false, 'o token nunca sai na resposta');
+  const sub = s.calls.meta.find((c) => c.url.endsWith('/555/subscribed_apps'));
+  assert.equal(sub.auth, 'Bearer biz-token-novo-123');
+  assert.equal(s.calls.meta.some((c) => c.url.includes('/register')), false, 'coexistência não regista o número');
+  assert.equal(s.wa.store.db.businesses[0].phone_number_id, '777', 'perfil acompanha o número');
+  // a mensagem seguinte ao novo número é respondida com o token novo
+  await s.post(event([msg('wC1', 'Olá', '351933333333', Math.floor(now() / 1000))], { pid: '777' }));
+  now.adv(6000); await s.wa.service.tick();
+  const send = s.calls.meta.at(-1);
+  assert.match(send.url, /\/777\/messages$/); assert.equal(send.auth, 'Bearer biz-token-novo-123');
+  s.close();
+});
+
+test('cadastro incorporado: erro da Meta vira 422 sem vazar o segredo da app', async () => {
+  const s = await setup({ meta: (b, n, url) => (url.includes('oauth') ? { status: 400, json: { error: { code: 100, message: 'Invalid verification code' } } } : { status: 200, json: {} }), env: { META_APP_ID: '999', WHATSAPP_ES_CONFIG_ID: 'cfg-1' } });
+  const r = await fetch(`${s.base}/admin/whatsapp/api/connect`, { method: 'POST', headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }, body: JSON.stringify({ code: 'x', waba_id: '555' }) });
+  const j = await r.json();
+  assert.equal(r.status, 422); assert.match(j.error, /Troca do código/); assert.equal(j.error.includes(SECRET), false);
+  s.close();
+});
+
+test('página de conexão: serve o HTML com CSP que só libera o SDK da Meta', async () => {
+  const s = await setup();
+  const r = await fetch(`${s.base}/admin/whatsapp/conectar`);
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-security-policy'), /connect\.facebook\.net/);
+  assert.match(await r.text(), /whatsapp_business_app_onboarding/);
   s.close();
 });

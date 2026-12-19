@@ -12,8 +12,19 @@ export function createService({ store, cfg, fetchImpl = fetch, sleep, now = Date
 
   // ── ingestão (chamada pelo webhook; grava antes de responder 200) ───────────────────────────
   async function ingest(body) {
-    const { messages, statuses } = parseEvents(body);
+    const { messages, statuses, echoes } = parseEvents(body);
     let accepted = 0;
+    // Coexistência: o dono respondeu pelo app WhatsApp Business. Guarda no histórico e, por padrão, a IA sai da conversa.
+    for (const e of echoes) {
+      const biz = store.businessByPhone(e.phoneNumberId);
+      if (!biz || store.seen.has(`${biz.id}:${e.id}`)) continue;
+      const contact = store.contact(biz.id, e.to, '');
+      contact.last_interaction = now();
+      const conv = store.conversationFor(biz.id, contact.id);
+      store.addOutbound({ bid: biz.id, conv, wamid: e.id, content: e.content, status: 'sent', source: 'human_app' });
+      if (cfg.coexTakeover) { conv.status = 'handoff'; conv.ai_enabled = false; }
+      accepted++;
+    }
     for (const m of messages) {
       const biz = store.businessByPhone(m.phoneNumberId);
       if (!biz || !biz.active) continue; // número não cadastrado: ignora

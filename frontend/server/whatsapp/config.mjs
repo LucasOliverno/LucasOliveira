@@ -10,6 +10,11 @@ export function loadConfig(env = process.env) {
     appSecret: env.META_APP_SECRET || '',
     graphVersion: env.META_GRAPH_API_VERSION || 'v25.0',
     metaTimeoutMs: num(env.META_TIMEOUT_MS, 15000),
+    // Cadastro incorporado (Embedded Signup) com coexistência: o número continua no app WhatsApp Business.
+    appId: env.META_APP_ID || '',
+    esConfigId: env.WHATSAPP_ES_CONFIG_ID || '',
+    // Quando o dono responde pelo app WhatsApp Business, a IA sai daquela conversa (o humano assume).
+    coexTakeover: String(env.COEX_HUMAN_TAKEOVER ?? 'true').toLowerCase() !== 'false',
     // Fireworks (API compatível com OpenAI)
     fwKey: env.FIREWORKS_API_KEY || '',
     fwModel: env.FIREWORKS_MODEL || '',
@@ -19,6 +24,8 @@ export function loadConfig(env = process.env) {
     fwRetries: num(env.FIREWORKS_RETRIES, 3),
     fwBackoffMs: num(env.FIREWORKS_BACKOFF_MS, 500),
     fwTemperature: num(env.FIREWORKS_TEMPERATURE, 0.4),
+    // Modelos com raciocínio gastam max_tokens "pensando" e podem devolver texto vazio. 'none' desliga; '' não envia o campo.
+    fwReasoningEffort: env.FIREWORKS_REASONING_EFFORT ?? 'none',
     // Comportamento
     aiEnabled: String(env.AI_ENABLED ?? 'true').toLowerCase() !== 'false',
     language: env.AI_LANGUAGE === 'pt-BR' ? 'pt-BR' : 'pt-PT',

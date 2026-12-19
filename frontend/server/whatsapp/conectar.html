@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ligar o WhatsApp Business ao assistente</title>
+<style>
+  body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;max-width:720px;margin:0 auto;padding:28px 18px;color:#1c1f24;background:#f6f7f9}
+  .card{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:18px 20px;margin:14px 0}
+  h1{font-size:24px;margin:0 0 6px} h2{font-size:17px;margin:0 0 8px}
+  button{background:#1877f2;border:0;border-radius:6px;color:#fff;cursor:pointer;font-size:16px;font-weight:600;height:44px;padding:0 22px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .ok{color:#137333} .err{color:#b3261e} .muted{color:#667} code{background:#f0f2f5;padding:1px 5px;border-radius:4px}
+  ol li{margin:4px 0} #log{white-space:pre-wrap;font:13px/1.4 ui-monospace,Consolas,monospace;background:#0f1419;color:#d6e2ee;border-radius:8px;padding:10px;max-height:260px;overflow:auto}
+</style>
+</head>
+<body>
+<h1>Ligar o WhatsApp Business ao assistente</h1>
+<p class="muted">O seu número continua no app WhatsApp Business do telemóvel. O assistente passa a receber as mensagens e a responder; quando você responder pelo app, o assistente sai daquela conversa.</p>
+
+<div class="card" id="state"><span class="muted">A verificar…</span></div>
+
+<div class="card">
+  <h2>Antes de clicar</h2>
+  <ol>
+    <li>Tenha o <strong>telemóvel com o WhatsApp Business aberto</strong> e com internet (versão 2.24.17 ou mais recente).</li>
+    <li>Na janela da Meta, escolha a opção de <strong>ligar uma conta existente do WhatsApp Business</strong> e indique o número.</li>
+    <li>No telemóvel vai chegar uma mensagem da conta oficial do Facebook Business: toque em <strong>Ligar</strong> / <strong>Connect to the Business Platform</strong>, confirme e cole o código na janela da Meta.</li>
+    <li>Clique em <strong>Concluir</strong> no fim (é aí que a Meta entrega a autorização).</li>
+  </ol>
+  <button id="go" disabled>Ligar o meu WhatsApp Business</button>
+</div>
+
+<div class="card"><h2>Registo</h2><div id="log"></div></div>
+
+<script>
+(() => {
+  const API = '/admin/whatsapp/api/connect';
+  const $ = (id) => document.getElementById(id);
+  const log = (...a) => { $('log').textContent += a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n'; $('log').scrollTop = 1e9; };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let conf = null, session = null, code = null, sent = false;
+
+  function renderState(c) {
+    const conn = c.connection;
+    let h = '';
+    if (conn) {
+      h += `<h2 class="ok">Ligado</h2><p>Número <strong>${esc(conn.display || conn.phone_number_id)}</strong> ${conn.verified_name ? '(' + esc(conn.verified_name) + ')' : ''}<br>`;
+      h += `Modo: <strong>${conn.coexistence ? 'coexistência (app + assistente)' : 'só API'}</strong> · plataforma ${esc(conn.platform_type || '?')}<br>`;
+      h += `Ligado em ${new Date(conn.connected_at).toLocaleString('pt-PT')}</p>`;
+      if (conn.sync && Object.keys(conn.sync).length) h += '<p class="muted">Sincronização: ' + Object.entries(conn.sync).map(([k, v]) => `${esc(k)} ${v.ok ? '✓' : '✗ ' + esc(v.error)}`).join(' · ') + '</p>';
+    } else h += '<h2>Ainda não ligado</h2>';
+    if (!c.ready) h += `<p class="err">Falta configurar no servidor: ${[!c.app_id && '<code>META_APP_ID</code>', !c.config_id && '<code>WHATSAPP_ES_CONFIG_ID</code>'].filter(Boolean).join(' e ') || 'o segredo da app'}.</p>`;
+    $('state').innerHTML = h;
+  }
+
+  async function submit() {
+    if (sent || !code || !session?.waba_id) return;
+    sent = true;
+    log('A concluir a ligação no servidor…');
+    try {
+      const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, waba_id: session.waba_id, phone_number_id: session.phone_number_id || undefined }) });
+      const j = await r.json();
+      if (!r.ok) { log('ERRO:', j.error || r.status); sent = false; return; }
+      log('Concluído. Passos:', j.steps.join(' → '));
+      renderState({ ...conf, connection: j.connection });
+    } catch (e) { log('ERRO de rede:', e.message); sent = false; }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!/(^|\.)facebook\.com$/.test(new URL(event.origin).hostname)) return;
+    let data; try { data = JSON.parse(event.data); } catch { return; }
+    if (data?.type !== 'WA_EMBEDDED_SIGNUP') return;
+    log('Evento da Meta:', data.event, data.data ? Object.keys(data.data).join(',') : '');
+    if (/^FINISH/.test(data.event || '')) { session = data.data || {}; submit(); }
+    else if (data.event === 'CANCEL') log('Cancelado no ecrã:', data.data?.current_step || '?');
+    else if (data.event === 'ERROR') log('Erro reportado no fluxo:', data.data?.error_message || data.data);
+  });
+
+  function launch() {
+    code = null; session = null; sent = false;
+    log('A abrir o cadastro da Meta…');
+    FB.login((response) => {
+      if (response.authResponse?.code) { code = response.authResponse.code; log('Autorização recebida.'); submit(); setTimeout(() => { if (!sent) log('À espera do evento de conclusão da Meta… se fechou a janela antes de "Concluir", repita.'); }, 4000); }
+      else log('Janela fechada sem autorização.', response.status || '');
+    }, {
+      config_id: conf.config_id,
+      response_type: 'code',
+      override_default_response_type: true,
+      extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' },
+    });
+  }
+
+  async function init() {
+    const r = await fetch(API);
+    if (r.status === 401) { $('state').innerHTML = '<p class="err">Precisa de entrar no painel primeiro.</p><p><a href="/admin/whatsapp">Abrir o painel e entrar</a> e depois volte a esta página.</p>'; return; }
+    conf = await r.json();
+    renderState(conf);
+    if (!conf.ready) return;
+    window.fbAsyncInit = () => { FB.init({ appId: conf.app_id, autoLogAppEvents: true, xfbml: false, version: conf.graph_version }); $('go').disabled = false; log('SDK da Meta pronto.'); };
+    const s = document.createElement('script');
+    s.src = 'https://connect.facebook.net/pt_BR/sdk.js'; s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+    s.onerror = () => log('Não foi possível carregar o SDK da Meta (bloqueador de anúncios?).');
+    document.head.appendChild(s);
+    $('go').onclick = launch;
+  }
+  init().catch((e) => log('ERRO:', e.message));
+})();
+</script>
+</body>
+</html>

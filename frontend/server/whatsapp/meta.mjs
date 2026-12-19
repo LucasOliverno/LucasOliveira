@@ -28,26 +28,39 @@ function contentOf(m) {
   }
 }
 
+const tsOf = (t) => (Number(t) || Math.floor(Date.now() / 1000)) * 1000;
+
 /**
  * Percorre todos os entries/changes/messages/statuses.
- * Ignora: reações, mensagens da própria empresa (from == número do negócio) e campos que não são "messages".
+ * Ignora: reações, edições/revogações, mensagens da própria empresa (from == número do negócio) e outros campos.
+ * Coexistência: "smb_message_echoes" = mensagem que o DONO enviou pelo app WhatsApp Business (vira `echoes`).
+ * O cliente é identificado pelo telefone (from/wa_id) ou, se a Meta o omitir, pelo ID de utilizador (from_user_id/user_id).
  */
 export function parseEvents(body) {
-  const messages = [], statuses = [];
-  if (!body || body.object !== 'whatsapp_business_account' || !Array.isArray(body.entry)) return { messages, statuses };
+  const messages = [], statuses = [], echoes = [];
+  if (!body || body.object !== 'whatsapp_business_account' || !Array.isArray(body.entry)) return { messages, statuses, echoes };
   for (const entry of body.entry) {
     for (const change of entry?.changes ?? []) {
-      if (change?.field !== 'messages') continue;
-      const v = change.value ?? {};
+      const v = change?.value ?? {};
       const phoneNumberId = String(v.metadata?.phone_number_id ?? '');
+      if (change?.field === 'smb_message_echoes') {
+        for (const e of v.message_echoes ?? []) {
+          const to = e?.to || e?.to_user_id;
+          if (!e?.id || !to) continue;
+          echoes.push({ id: String(e.id), to: String(to), timestamp: tsOf(e.timestamp), type: String(e.type || 'unknown'), content: contentOf(e), phoneNumberId });
+        }
+        continue;
+      }
+      if (change?.field !== 'messages') continue;
       const own = digits(v.metadata?.display_phone_number);
-      const names = new Map((v.contacts ?? []).map((c) => [String(c.wa_id), c.profile?.name || '']));
+      const names = new Map((v.contacts ?? []).flatMap((c) => [c.wa_id, c.user_id].filter(Boolean).map((k) => [String(k), c.profile?.name || ''])));
       for (const m of v.messages ?? []) {
-        if (!m?.id || !m.from || m.type === 'reaction') continue;
-        if (own && digits(m.from) === own) continue; // enviada pela própria empresa
+        const from = m?.from || m?.from_user_id;
+        if (!m?.id || !from || m.type === 'reaction' || m.type === 'edit' || m.type === 'revoke') continue;
+        if (own && digits(from) === own) continue; // enviada pela própria empresa
         messages.push({
-          id: String(m.id), from: String(m.from), name: names.get(String(m.from)) || '',
-          timestamp: (Number(m.timestamp) || Math.floor(Date.now() / 1000)) * 1000,
+          id: String(m.id), from: String(from), name: names.get(String(from)) || '',
+          timestamp: tsOf(m.timestamp),
           type: String(m.type || 'unknown'), content: contentOf(m), phoneNumberId,
         });
       }
@@ -56,7 +69,7 @@ export function parseEvents(body) {
       }
     }
   }
-  return { messages, statuses };
+  return { messages, statuses, echoes };
 }
 
 /** POST /{version}/{phone_number_id}/messages. Nunca inclui o token em mensagens de erro. */

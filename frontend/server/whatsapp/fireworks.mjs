@@ -17,7 +17,7 @@ async function once({ cfg, fetchImpl, messages }) {
     res = await fetchImpl(`${cfg.fwBase}/chat/completions`, {
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.fwKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: cfg.fwModel, messages, max_tokens: cfg.fwMaxTokens, temperature: cfg.fwTemperature }),
+      body: JSON.stringify({ model: cfg.fwModel, messages, max_tokens: cfg.fwMaxTokens, temperature: cfg.fwTemperature, ...(cfg.fwReasoningEffort ? { reasoning_effort: cfg.fwReasoningEffort } : {}) }),
       signal: AbortSignal.timeout(cfg.fwTimeoutMs),
     });
   } catch (e) {

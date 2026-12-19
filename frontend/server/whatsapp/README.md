@@ -85,3 +85,35 @@ Localmente: `node --env-file=.env server/index.mjs`.
 - Fora da janela de 24h só templates aprovados (não implementados).
 - Proteção contra prompt injection é por instrução + filtros; não é garantia absoluta.
 - Se o processo cair entre enviar e gravar, a mensagem pode ser reenviada (pior caso, 1 duplicada).
+
+## Coexistência (número no app WhatsApp Business + assistente)
+
+Um número que já está no **app WhatsApp Business** não pode ser registado diretamente na Cloud API
+("Register endpoint is not available for SMB businesses"). A Meta oferece a **coexistência**: o número
+continua no app e passa também a funcionar pela API, ligado através do **Cadastro Incorporado**
+(Embedded Signup). Requisito da Meta: a app tem de ser **Tech Provider** (ou Solution Partner).
+
+Fluxo implementado:
+
+1. `GET /admin/whatsapp/conectar` (exige login do painel) carrega o SDK da Meta e abre o cadastro com
+   `featureType: whatsapp_business_app_onboarding`.
+2. O dono confirma no telemóvel ("Connect to the Business Platform") e cola o código.
+3. `POST /admin/whatsapp/api/connect` troca o código por um token de negócio, inscreve a app na conta
+   (`subscribed_apps`), **não** regista o número (já registado) e pede a sincronização de contactos e
+   histórico (`smb_app_data`) — obrigatória nas primeiras 24 h.
+4. O token e o número ficam guardados no volume (`settings.meta`, ficheiro 0600) e passam a ter
+   prioridade sobre `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID`.
+
+Webhooks extra a subscrever na app (campo da conta WhatsApp): `account_update`, `history`,
+`smb_app_state_sync`, `smb_message_echoes`. Quando chega `smb_message_echoes` (o dono respondeu pelo
+app), a mensagem entra no histórico e, com `COEX_HUMAN_TAKEOVER=true`, a IA sai dessa conversa.
+Para devolver a conversa à IA: painel → conversa → reativar IA.
+
+Pré-requisitos no painel da Meta (só o dono pode fazer):
+- App → Definições básicas: ícone, categoria, URLs de privacidade (`/privacidade`), termos (`/termos`)
+  e eliminação de dados (`/exclusao-de-dados`).
+- Facebook Login for Business → Definições: ligar Client/Web OAuth login, Enforce HTTPS, Login com
+  JavaScript SDK; domínio permitido `lucasoliverno.com.br`; criar a configuração a partir do modelo
+  "WhatsApp Embedded Signup" e pôr o ID em `WHATSAPP_ES_CONFIG_ID`.
+- Tech Provider: Use cases → WhatsApp → Tech Provider onboarding (verificação do negócio + App Review
+  com acesso avançado a `whatsapp_business_messaging` e `whatsapp_business_management`).
