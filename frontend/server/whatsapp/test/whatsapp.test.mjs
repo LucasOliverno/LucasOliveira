@@ -431,6 +431,10 @@ test('envio de teste (App Review): manda o modelo hello_world com o token colado
   await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ phone_number_id: '1493904753810045', messaging_account_id: '1140957172141843', to: '5531999990000' }) });
   assert.equal(s.calls.meta.at(-1).body.messaging_account_id, '1140957172141843');
   assert.equal((await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ to: '5531999990000', messaging_account_id: 'x1' }) })).status, 400);
+  // texto livre
+  const rt = await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ phone_number_id: '1568525636341995', to: '553172140310', text: 'Olá teste' }) });
+  assert.equal((await rt.json()).type, 'text');
+  assert.deepEqual(s.calls.meta.at(-1).body.text, { preview_url: false, body: 'Olá teste' });
   s.calls.meta.length = 1;
   // sem token colado, usa o do servidor
   await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ to: '5531999990000' }) });

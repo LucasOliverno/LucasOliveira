@@ -21,19 +21,21 @@
 <div class="card">
   <form id="f">
     <label for="pid">ID do número de envio (From)</label>
-    <input id="pid" inputmode="numeric" value="1493904753810045" required>
-    <small>Número de teste da Meta ("Try it out") ou o número da empresa.</small>
+    <input id="pid" inputmode="numeric" value="1568525636341995" required>
+    <small>1568525636341995 = +1 555-927-1701 · 1493904753810045 = número de teste da Meta.</small>
 
     <label for="acct">ID da conta de mensagens (Messaging account ID)</label>
-    <input id="acct" inputmode="numeric" value="1140957172141843">
-    <small>O que aparece no passo 1 do "Try it out". Diz à Meta qual conta paga o envio.</small>
+    <input id="acct" inputmode="numeric" value="">
+    <small>Opcional. Deixe vazio para a Meta escolher a conta que o token alcança.</small>
 
     <label for="to">Para (To) — número WhatsApp com DDI</label>
     <input id="to" inputmode="tel" placeholder="ex.: 5531999999999" required>
     <small>No número de teste, o destino tem de estar na lista de destinatários do "Try it out".</small>
 
     <label for="tpl">Modelo de mensagem</label>
-    <select id="tpl"><option value="hello_world|en_US">hello_world (en_US)</option></select>
+    <select id="tpl"><option value="text|">Texto livre (o destino tem de ter escrito nas últimas 24 h)</option><option value="hello_world|en_US">Modelo hello_world (en_US)</option></select>
+    <label for="msg">Texto</label>
+    <input id="msg" value="Olá! Esta mensagem foi enviada pelo Atendimento WhatsApp do Lucas Oliveira, através da WhatsApp Cloud API.">
 
     <label for="tk">Token de acesso (opcional)</label>
     <input id="tk" type="password" autocomplete="off" placeholder="Cole o token do passo 1 do Try it out, ou deixe vazio para usar o do servidor">
@@ -54,17 +56,19 @@
   const $ = (id) => document.getElementById(id);
   const curl = () => {
     const [name, lang] = $('tpl').value.split('|');
-    return `curl -X POST 'https://graph.facebook.com/v25.0/${$('pid').value}/messages' \\\n  -H 'Authorization: Bearer ••••••••' \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "messaging_product": "whatsapp", "to": "${$('to').value.replace(/\D/g, '')}",${$('acct').value.trim() ? ` "messaging_account_id": "${$('acct').value.trim()}",` : ''} "type": "template", "template": { "name": "${name}", "language": { "code": "${lang}" } } }'`;
+    const acct = $('acct').value.trim() ? ` "messaging_account_id": "${$('acct').value.trim()}",` : '';
+    const msg = name === 'text' ? `"type": "text", "text": { "body": ${JSON.stringify($('msg').value)} }` : `"type": "template", "template": { "name": "${name}", "language": { "code": "${lang}" } }`;
+    return `curl -X POST 'https://graph.facebook.com/v25.0/${$('pid').value}/messages' \\\n  -H 'Authorization: Bearer ••••••••' \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "messaging_product": "whatsapp", "to": "${$('to').value.replace(/\D/g, '')}",${acct} ${msg} }'`;
   };
   const upd = () => { $('curl').textContent = curl(); };
-  ['pid', 'acct', 'to', 'tpl'].forEach((id) => $(id).addEventListener('input', upd)); upd();
+  ['pid', 'acct', 'to', 'tpl', 'msg'].forEach((id) => $(id).addEventListener('input', upd)); upd();
 
   $('f').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const [template, language] = $('tpl').value.split('|');
     $('go').disabled = true; $('res').className = ''; $('res').textContent = 'A enviar…'; upd();
     try {
-      const r = await fetch('/admin/whatsapp/api/test-send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone_number_id: $('pid').value.trim(), messaging_account_id: $('acct').value.trim(), to: $('to').value, template, language, token: $('tk').value }) });
+      const r = await fetch('/admin/whatsapp/api/test-send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone_number_id: $('pid').value.trim(), messaging_account_id: $('acct').value.trim(), to: $('to').value, template: template === 'text' ? '' : template, language, text: template === 'text' ? $('msg').value : '', token: $('tk').value }) });
       const j = await r.json().catch(() => ({}));
       if (r.status === 401) { $('res').className = 'err'; $('res').innerHTML = 'Precisa de entrar no painel primeiro: <a href="/admin/whatsapp">abrir o painel</a>.'; return; }
       if (!r.ok) { $('res').className = 'err'; $('res').textContent = 'Erro: ' + (j.error || r.status); return; }

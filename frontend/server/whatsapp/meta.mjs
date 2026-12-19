@@ -81,6 +81,11 @@ export function sendText({ cfg, fetchImpl = fetch, phoneNumberId, to, body }) {
   return postMessage({ cfg, fetchImpl, phoneNumberId, token: cfg.accessToken, payload: withAccount({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }, cfg.messagingAccountId) });
 }
 
+/** Texto livre com token/conta explícitos (página de envio de teste). Só chega se o destino escreveu nas últimas 24 h. */
+export function sendTextAs({ cfg, fetchImpl = fetch, phoneNumberId, to, body, token = cfg.accessToken, messagingAccountId = cfg.messagingAccountId }) {
+  return postMessage({ cfg, fetchImpl, phoneNumberId, token, payload: withAccount({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }, messagingAccountId) });
+}
+
 /** Mensagem de modelo (template) aprovada — a única que pode abrir conversa fora da janela de 24 h. */
 export function sendTemplate({ cfg, fetchImpl = fetch, phoneNumberId, to, name, language = 'en_US', token = cfg.accessToken, messagingAccountId = cfg.messagingAccountId }) {
   return postMessage({ cfg, fetchImpl, phoneNumberId, token, payload: withAccount({ messaging_product: 'whatsapp', to, type: 'template', template: { name, language: { code: language } } }, messagingAccountId) });

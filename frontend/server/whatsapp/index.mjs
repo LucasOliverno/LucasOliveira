@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { Store } from './store.mjs';
 import { createService } from './service.mjs';
-import { ApiError, verifySignature, sendTemplate } from './meta.mjs';
+import { ApiError, verifySignature, sendTemplate, sendTextAs } from './meta.mjs';
 import { completeEmbeddedSignup } from './connect.mjs';
 
 const MAX_BODY = 1024 * 1024;
@@ -205,9 +205,12 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
       const acct = String(body.messaging_account_id || '').trim();
       if (acct && !/^\d+$/.test(acct)) return send(res, 400, { error: 'ID da conta de mensagens inválido.' });
       try {
-        const r = await sendTemplate({ cfg, fetchImpl, phoneNumberId: pid, to, name: tpl, language: lang, token: tk, messagingAccountId: acct || cfg.messagingAccountId });
+        const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1000) : '';
+        const r = text
+          ? await sendTextAs({ cfg, fetchImpl, phoneNumberId: pid, to, body: text, token: tk, messagingAccountId: acct || cfg.messagingAccountId })
+          : await sendTemplate({ cfg, fetchImpl, phoneNumberId: pid, to, name: tpl, language: lang, token: tk, messagingAccountId: acct || cfg.messagingAccountId });
         console.log('[whatsapp] envio de teste aceite pela Meta');
-        return send(res, 200, { ok: true, message_id: r.id, phone_number_id: pid, to, template: tpl });
+        return send(res, 200, { ok: true, message_id: r.id, phone_number_id: pid, to, template: text ? null : tpl, type: text ? 'text' : 'template' });
       } catch (e) {
         if (e instanceof ApiError) return send(res, 422, { error: e.message.split(tk).join('[token]') });
         throw e;
