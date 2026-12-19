@@ -8,13 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { Store } from './store.mjs';
 import { createService } from './service.mjs';
-import { ApiError, verifySignature } from './meta.mjs';
+import { ApiError, verifySignature, sendTemplate } from './meta.mjs';
 import { completeEmbeddedSignup } from './connect.mjs';
 
 const MAX_BODY = 1024 * 1024;
 const ADMIN = '/admin/whatsapp';
 const PAGE = fileURLToPath(new URL('./admin.html', import.meta.url));
 const CONNECT_PAGE = fileURLToPath(new URL('./conectar.html', import.meta.url));
+const TEST_PAGE = fileURLToPath(new URL('./teste-envio.html', import.meta.url));
 // A página de conexão carrega o SDK JavaScript da Meta e abre o cadastro num popup/iframe do facebook.com.
 const CONNECT_CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://connect.facebook.net https://*.fbcdn.net; frame-src https://*.facebook.com; connect-src 'self' https://*.facebook.com https://connect.facebook.net; img-src 'self' data: https://*.facebook.com https://*.fbcdn.net; frame-ancestors 'none'";
 
@@ -159,6 +160,10 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
       const html = await readFile(PAGE);
       return send(res, 200, html.toString('utf8'), { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'", 'x-robots-tag': 'noindex' });
     }
+    if (req.method === 'GET' && path === '/teste-envio') {
+      const html = await readFile(TEST_PAGE);
+      return send(res, 200, html.toString('utf8'), { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'", 'x-robots-tag': 'noindex' });
+    }
     if (req.method === 'GET' && path === '/conectar') {
       const html = await readFile(CONNECT_PAGE);
       return send(res, 200, html.toString('utf8'), { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CONNECT_CSP, 'x-robots-tag': 'noindex' });
@@ -186,6 +191,26 @@ export function createWhatsApp({ env = process.env, file = null, fetchImpl = fet
 
     let body = {};
     if (req.method !== 'GET' && req.method !== 'DELETE') { try { body = JSON.parse((await readBody(req)).toString() || '{}'); } catch { return send(res, 400, { error: 'JSON inválido' }); } }
+    // ── envio de teste (o "cURL do Try it out" dentro do site, para o vídeo do App Review) ──
+    // O token é opcional: o do "Try it out" (24 h) pode ser colado só para este envio; não é guardado nem registado.
+    if (api === '/test-send' && req.method === 'POST') {
+      const pid = String(body.phone_number_id || cfg.phoneNumberId || ''), to = String(body.to || '').replace(/\D/g, '');
+      const tk = typeof body.token === 'string' && body.token.trim() ? body.token.trim() : cfg.accessToken;
+      const tpl = /^[a-z0-9_]{1,512}$/.test(body.template || '') ? body.template : 'hello_world';
+      const lang = /^[a-z]{2}(_[A-Z]{2})?$/.test(body.language || '') ? body.language : 'en_US';
+      if (!/^\d+$/.test(pid)) return send(res, 400, { error: 'phone_number_id inválido.' });
+      if (to.length < 8 || to.length > 15) return send(res, 400, { error: 'Número de destino inválido (use DDI+DDD+número).' });
+      if (!tk || /\s/.test(tk)) return send(res, 400, { error: 'Token inválido.' });
+      try {
+        const r = await sendTemplate({ cfg, fetchImpl, phoneNumberId: pid, to, name: tpl, language: lang, token: tk });
+        console.log('[whatsapp] envio de teste aceite pela Meta');
+        return send(res, 200, { ok: true, message_id: r.id, phone_number_id: pid, to, template: tpl });
+      } catch (e) {
+        if (e instanceof ApiError) return send(res, 422, { error: e.message.split(tk).join('[token]') });
+        throw e;
+      }
+    }
+
     // ── cadastro incorporado (coexistência) ──
     const connView = () => { const c = store.db.settings.meta; return c ? { waba_id: c.waba_id, phone_number_id: c.phone_number_id, display: c.display, verified_name: c.verified_name, platform_type: c.platform_type, coexistence: c.coexistence, sync: c.sync, connected_at: c.connected_at } : null; };
     if (api === '/connect' && req.method === 'GET') return send(res, 200, { app_id: cfg.appId || null, config_id: cfg.esConfigId || null, graph_version: cfg.graphVersion, ready: !!(cfg.appId && cfg.esConfigId && cfg.appSecret), connection: connView() });

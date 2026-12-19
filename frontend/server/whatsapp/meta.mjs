@@ -73,14 +73,23 @@ export function parseEvents(body) {
 }
 
 /** POST /{version}/{phone_number_id}/messages. Nunca inclui o token em mensagens de erro. */
-export async function sendText({ cfg, fetchImpl = fetch, phoneNumberId, to, body }) {
+export function sendText({ cfg, fetchImpl = fetch, phoneNumberId, to, body }) {
+  return postMessage({ cfg, fetchImpl, phoneNumberId, token: cfg.accessToken, payload: { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } } });
+}
+
+/** Mensagem de modelo (template) aprovada — a única que pode abrir conversa fora da janela de 24 h. */
+export function sendTemplate({ cfg, fetchImpl = fetch, phoneNumberId, to, name, language = 'en_US', token = cfg.accessToken }) {
+  return postMessage({ cfg, fetchImpl, phoneNumberId, token, payload: { messaging_product: 'whatsapp', to, type: 'template', template: { name, language: { code: language } } } });
+}
+
+async function postMessage({ cfg, fetchImpl, phoneNumberId, token, payload }) {
   const url = `https://graph.facebook.com/${cfg.graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
   let res;
   try {
     res = await fetchImpl(url, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.accessToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }),
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(cfg.metaTimeoutMs),
     });
   } catch (e) {

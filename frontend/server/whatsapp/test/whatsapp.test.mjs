@@ -413,3 +413,23 @@ test('página de conexão: serve o HTML com CSP que só libera o SDK da Meta', a
   assert.match(await r.text(), /whatsapp_business_app_onboarding/);
   s.close();
 });
+
+test('envio de teste (App Review): manda o modelo hello_world com o token colado, sem o guardar nem devolver', async () => {
+  const s = await setup();
+  const A = `${s.base}/admin/whatsapp/api/test-send`, h = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' };
+  assert.equal((await fetch(A, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+  assert.equal((await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ to: '12' }) })).status, 400);
+  const r = await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ phone_number_id: '1493904753810045', to: '+55 31 99999-0000', token: 'EAAtemporario123456' }) });
+  const j = await r.json();
+  assert.equal(r.status, 200); assert.equal(j.template, 'hello_world');
+  const c = s.calls.meta[0];
+  assert.match(c.url, /\/1493904753810045\/messages$/); assert.equal(c.auth, 'Bearer EAAtemporario123456');
+  assert.deepEqual(c.body, { messaging_product: 'whatsapp', to: '5531999990000', type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } });
+  assert.equal(JSON.stringify(j).includes('EAAtemporario'), false);
+  assert.equal(JSON.stringify(s.wa.store.db).includes('EAAtemporario'), false, 'token não fica guardado');
+  // sem token colado, usa o do servidor
+  await fetch(A, { method: 'POST', headers: h, body: JSON.stringify({ to: '5531999990000' }) });
+  assert.equal(s.calls.meta[1].auth, 'Bearer tok-secret-123'); assert.match(s.calls.meta[1].url, /\/111\/messages$/);
+  assert.equal((await fetch(`${s.base}/admin/whatsapp/teste-envio`)).status, 200);
+  s.close();
+});

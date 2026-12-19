@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Enviar mensagem — Atendimento WhatsApp · Lucas Oliveira</title>
+<style>
+  body{font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;max-width:760px;margin:0 auto;padding:26px 18px;color:#1c1f24;background:#f6f7f9}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:10px} header b{font-size:20px} header span{color:#667}
+  .card{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:18px 20px;margin:14px 0}
+  label{display:block;font-weight:600;margin:12px 0 4px} input,select{width:100%;box-sizing:border-box;padding:10px;border:1px solid #cdd3da;border-radius:6px;font-size:15px}
+  small{color:#667} button{margin-top:16px;background:#25d366;border:0;border-radius:6px;color:#073b1c;cursor:pointer;font-size:16px;font-weight:700;height:46px;padding:0 26px}
+  button:disabled{opacity:.5} pre{white-space:pre-wrap;word-break:break-all;font:13px/1.45 ui-monospace,Consolas,monospace;background:#0f1419;color:#d6e2ee;border-radius:8px;padding:12px;margin:0}
+  .ok{color:#137333;font-weight:600} .err{color:#b3261e;font-weight:600}
+</style>
+</head>
+<body>
+<header><b>Atendimento WhatsApp</b><span>· Lucas Oliveira · Enviar mensagem pela WhatsApp Cloud API</span></header>
+
+<div class="card">
+  <form id="f">
+    <label for="pid">ID do número de envio (From)</label>
+    <input id="pid" inputmode="numeric" value="1493904753810045" required>
+    <small>Número de teste da Meta ("Try it out") ou o número da empresa.</small>
+
+    <label for="to">Para (To) — número WhatsApp com DDI</label>
+    <input id="to" inputmode="tel" placeholder="ex.: 5531999999999" required>
+    <small>No número de teste, o destino tem de estar na lista de destinatários do "Try it out".</small>
+
+    <label for="tpl">Modelo de mensagem</label>
+    <select id="tpl"><option value="hello_world|en_US">hello_world (en_US)</option></select>
+
+    <label for="tk">Token de acesso (opcional)</label>
+    <input id="tk" type="password" autocomplete="off" placeholder="Cole o token do passo 1 do Try it out, ou deixe vazio para usar o do servidor">
+    <small>Usado só neste envio; não é guardado.</small>
+
+    <button id="go" type="submit">Enviar mensagem</button>
+  </form>
+</div>
+
+<div class="card">
+  <b>Pedido enviado à API</b>
+  <pre id="curl">—</pre>
+  <p id="res"></p>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const curl = () => {
+    const [name, lang] = $('tpl').value.split('|');
+    return `curl -X POST 'https://graph.facebook.com/v25.0/${$('pid').value}/messages' \\\n  -H 'Authorization: Bearer ••••••••' \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "messaging_product": "whatsapp", "to": "${$('to').value.replace(/\D/g, '')}", "type": "template", "template": { "name": "${name}", "language": { "code": "${lang}" } } }'`;
+  };
+  const upd = () => { $('curl').textContent = curl(); };
+  ['pid', 'to', 'tpl'].forEach((id) => $(id).addEventListener('input', upd)); upd();
+
+  $('f').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const [template, language] = $('tpl').value.split('|');
+    $('go').disabled = true; $('res').className = ''; $('res').textContent = 'A enviar…'; upd();
+    try {
+      const r = await fetch('/admin/whatsapp/api/test-send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone_number_id: $('pid').value.trim(), to: $('to').value, template, language, token: $('tk').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) { $('res').className = 'err'; $('res').innerHTML = 'Precisa de entrar no painel primeiro: <a href="/admin/whatsapp">abrir o painel</a>.'; return; }
+      if (!r.ok) { $('res').className = 'err'; $('res').textContent = 'Erro: ' + (j.error || r.status); return; }
+      $('res').className = 'ok'; $('res').textContent = `Mensagem aceite pela WhatsApp Cloud API ✓  (id ${j.message_id})`;
+    } catch (e) { $('res').className = 'err'; $('res').textContent = 'Erro de rede: ' + e.message; }
+    finally { $('go').disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>
